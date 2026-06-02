@@ -1,0 +1,93 @@
+version: "3.9"
+
+services:
+  # ------------------------------------------------------------------ #
+  #  Application                                                         #
+  # ------------------------------------------------------------------ #
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      APP_ENV: production
+      LOG_FORMAT: json
+      LOG_LEVEL: INFO
+      ENABLE_GLOBAL_RATE_LIMIT: "false"
+      DEFAULT_ALGORITHM: sliding_window_counter
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ------------------------------------------------------------------ #
+  #  Redis                                                               #
+  # ------------------------------------------------------------------ #
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --save 60 1 --loglevel warning
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ------------------------------------------------------------------ #
+  #  Redis Exporter (Prometheus metrics for Redis)                       #
+  # ------------------------------------------------------------------ #
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.66.0
+    ports:
+      - "9121:9121"
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      - redis
+
+  # ------------------------------------------------------------------ #
+  #  Prometheus                                                          #
+  # ------------------------------------------------------------------ #
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    depends_on:
+      - redis-exporter
+
+  # ------------------------------------------------------------------ #
+  #  Grafana                                                             #
+  # ------------------------------------------------------------------ #
+  grafana:
+    image: grafana/grafana:11.3.1
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  redis_data:
+  grafana_data:
